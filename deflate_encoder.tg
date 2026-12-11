@@ -1,0 +1,175 @@
+"""Raw RFC 1951 compression using fixed Huffman codes or stored blocks."""
+
+from deflate import DIST_BASE, DIST_EXTRA, LEN_BASE, LEN_EXTRA, POW2, append_n
+
+_WINDOW: int = 32768
+_WINDOW_MASK: int = 32767
+_MAX_MATCH: int = 258
+_CHAIN_LIMIT: int = 32
+_MAX_STORED: int = 65535
+
+
+def _reverse(value: int, width: int) -> int:
+    bits: int = 0
+    for bit in range(width):
+        bits = (bits << 1) | (value & 1)
+        value = value >> 1
+    return bits
+
+
+_FIXED_CODES: list[int] = []
+_FIXED_WIDTHS: list[int] = []
+for symbol in range(288):
+    if symbol < 144:
+        _FIXED_CODES.append(_reverse(48 + symbol, 8))
+        _FIXED_WIDTHS.append(8)
+    elif symbol < 256:
+        _FIXED_CODES.append(_reverse(256 + symbol, 9))
+        _FIXED_WIDTHS.append(9)
+    elif symbol < 280:
+        _FIXED_CODES.append(_reverse(symbol - 256, 7))
+        _FIXED_WIDTHS.append(7)
+    else:
+        _FIXED_CODES.append(_reverse(192 + symbol - 280, 8))
+        _FIXED_WIDTHS.append(8)
+
+_DISTANCE_CODES: list[int] = []
+for symbol in range(30):
+    _DISTANCE_CODES.append(_reverse(symbol, 5))
+
+
+class _Bits:
+    pending: int
+    width: int
+
+    def __init__(self):
+        self.pending = 0
+        self.width = 0
+
+    def write(self, output: list[int], value: int, width: int) -> None:
+        self.pending |= value * POW2[self.width]
+        self.width += width
+        while self.width >= 8:
+            output.append(self.pending & 255)
+            self.pending = self.pending >> 8
+            self.width -= 8
+
+    def symbol(self, output: list[int], symbol: int) -> None:
+        self.write(output, _FIXED_CODES[symbol], _FIXED_WIDTHS[symbol])
+
+    def finish(self, output: list[int]) -> None:
+        if self.width != 0:
+            output.append(self.pending)
+
+
+def _code(bases: list[int], value: int) -> int:
+    lo: int = 0
+    hi: int = len(bases)
+    while lo + 1 < hi:
+        mid: int = (lo + hi) // 2
+        if bases[mid] <= value:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def _write_match(bits: _Bits, output: list[int], length: int, distance: int) -> None:
+    li: int = _code(LEN_BASE, length)
+    di: int = _code(DIST_BASE, distance)
+    bits.symbol(output, li + 257)
+    bits.write(output, length - LEN_BASE[li], LEN_EXTRA[li])
+    bits.write(output, _DISTANCE_CODES[di], 5)
+    bits.write(output, distance - DIST_BASE[di], DIST_EXTRA[di])
+
+
+def _hash(data: list[int], pos: int) -> int:
+    return ((data[pos] * 251 + data[pos + 1]) * 251 + data[pos + 2]) & _WINDOW_MASK
+
+
+def _fixed(data: list[int], output: list[int], stored_size: int) -> bool:
+    heads: list[int] = []
+    previous: list[int] = []
+    if len(data) >= 3:
+        append_n(heads, -1, _WINDOW)
+        append_n(previous, -1, _WINDOW)
+    bits: _Bits = _Bits()
+    bits.write(output, 3, 3)
+    pos: int = 0
+    while pos < len(data):
+        length: int = 2
+        distance: int = 0
+        remaining: int = len(data) - pos
+        if remaining >= 3:
+            candidate: int = heads[_hash(data, pos)]
+            max_length: int = min(remaining, _MAX_MATCH)
+            trials: int = 0
+            while candidate >= 0 and pos - candidate <= _WINDOW and trials < _CHAIN_LIMIT:
+                # A candidate must beat the current match. Hash collisions
+                # still require an exact byte comparison.
+                if data[candidate + length] == data[pos + length]:
+                    matched: int = 0
+                    while matched < max_length and data[candidate + matched] == data[pos + matched]:
+                        matched += 1
+                    if matched > length:
+                        length = matched
+                        distance = pos - candidate
+                        if length == max_length:
+                            break
+                candidate = previous[candidate & _WINDOW_MASK]
+                trials += 1
+        advance: int = 1
+        if distance == 0:
+            bits.symbol(output, data[pos])
+        else:
+            _write_match(bits, output, length, distance)
+            advance = length
+        if len(output) >= stored_size:
+            return False
+        next_pos: int = pos + advance
+        for index in range(pos, min(next_pos, len(data) - 2)):
+            slot: int = _hash(data, index)
+            previous[index & _WINDOW_MASK] = heads[slot]
+            heads[slot] = index
+        pos = next_pos
+    bits.symbol(output, 256)
+    bits.finish(output)
+    return len(output) <= stored_size
+
+
+def _stored(data: list[int]) -> list[int]:
+    output: list[int] = []
+    pos: int = 0
+    while pos < len(data):
+        count: int = min(_MAX_STORED, len(data) - pos)
+        end: int = pos + count
+        output.append(1 if end == len(data) else 0)
+        inverse: int = count ^ 65535
+        output.append(count & 255)
+        output.append(count >> 8)
+        output.append(inverse & 255)
+        output.append(inverse >> 8)
+        for index in range(pos, end):
+            output.append(data[index])
+        pos = end
+    return output
+
+
+def deflate_bytes(data: list[int]) -> list[int]:
+    """Compress a byte list into one raw RFC 1951 stream.
+
+    Uses a 32 KiB match window, fixed Huffman codes and a stored fallback
+    when cheaper. The result excludes zlib and gzip headers and trailers.
+    Raises ValueError for an input item outside the byte range.
+    """
+    for byte in data:
+        if byte < 0 or byte > 255:
+            raise ValueError("DEFLATE input item is not a byte")
+    if len(data) == 0:
+        return [3, 0]
+    blocks: int = 1 + (len(data) - 1) // _MAX_STORED
+    stored_size: int = len(data) + 5 * blocks
+    fixed: list[int] = []
+    if _fixed(data, fixed, stored_size):
+        return fixed
+    return _stored(data)

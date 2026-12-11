@@ -1,14 +1,15 @@
 # tigr-deflate
 
-Decode DEFLATE streams.
+Decode and compress raw DEFLATE streams.
 
 ## Capabilities
 
+- Compress binary buffers with fixed Huffman codes and back-references up to 32 KiB away. Use stored blocks when they are smaller.
 - Decode stored, fixed-Huffman and dynamic-Huffman raw DEFLATE streams.
 - Start at a specified byte offset, enforce an output cap during decoding, and obtain the next byte position.
 - Reuse one input buffer to decode independently wrapped DEFLATE streams, including gzip members.
 
-Distribution `tigr-deflate` exposes import `deflate` and uses `hexcodec` from `tigr-bytesutil` for its legacy hexadecimal API. Interpreter and native builds are verified on Windows x64 and glibc Linux x64. The binary APIs are a source preview.
+Distribution `tigr-deflate` exposes import `deflate` and uses `hexcodec` from `tigr-bytesutil` for its legacy hexadecimal API. Interpreter and native builds are verified on Windows x64 and glibc Linux x64. The binary APIs and the `deflate_encoder` import are source previews.
 
 ## Install
 
@@ -42,10 +43,26 @@ from deflate import inflate_bytes
 
 data: list[int] = [99, 1, 2, 0, 253, 255, 65, 66, 77]
 result = inflate_bytes(data, 1, 2)
-assert result.pos == 8 and result.out == [65, 66]
+expected: list[int] = [65, 66]
+assert result.pos == 8 and result.out == expected
 ```
 
 Use `inflate_source(data)` to own a reusable copy of an input buffer. Call `inflate_at(state, start, max_output)` for each stream. On success `state.pos` is the first byte following the DEFLATE stream and `state.out` holds that stream's decoded bytes. A negative cap, an invalid starting offset, a decoder error, or output beyond the cap raises `ValueError`.
+
+## Compress raw bytes
+
+For a source checkout, include `deflate_encoder.tg` and `deflate.tg` on the import path together with their dependencies.
+
+```tigr
+from deflate import inflate_bytes
+from deflate_encoder import deflate_bytes
+
+plain: list[int] = [84, 105, 103, 114, 84, 105, 103, 114]
+compressed: list[int] = deflate_bytes(plain)
+assert inflate_bytes(compressed, 0, len(plain)).out == plain
+```
+
+`deflate_bytes(data: list[int]) -> list[int]` accepts integer bytes in `0..255` and raises `ValueError` outside that range. It returns a complete raw RFC 1951 stream. For repetitive input it writes fixed Huffman codes with a bounded search for matching substrings. If fixed coding would use more bytes, it writes stored blocks of up to 65,535 bytes. This buffer API leaves dynamic Huffman encoding, streaming and zlib/gzip framing to future work or wrapper modules.
 
 ## Test
 
@@ -55,6 +72,8 @@ From this repository, check out any dependency repos beside it and run the relea
 daomai build tests/test_deflate.tg --path . --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports --release -o module-test
 ./module-test
 ```
+
+Generate the encoder inputs with `python tests/deflate_oracle.py INPUT_DIR`. Build `tests/encode_deflate.tg` with the same paths and run it from an empty output directory, passing the absolute `INPUT_DIR`. Then run `python tests/deflate_oracle.py INPUT_DIR --verify OUTPUT_DIR` to check the result with zlib.
 
 On Windows use `module-test.exe` for the output and executable. Verified native hosts: windows-x64, linux-x64.
 

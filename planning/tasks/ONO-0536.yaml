@@ -1,0 +1,15 @@
+id: ONO-0536
+component: tigr-deflate
+objective: Compress byte lists into compatible raw DEFLATE with bounded LZ77 matching and stored fallback.
+branch: main
+scope:
+  - deflate_encoder.tg
+  - tests/
+  - README.md
+  - MODULE_MAP.md
+  - planning/
+acceptance:
+  - Match independent zlib decoding for byte-exact output and end of stream.
+  - Cover empty input, literals, overlaps, maximum match and distance, random data and stored block boundaries.
+  - Run legacy and new tests with interpreter and native compiler on Windows x64 and WSL x64.
+publication: local main only unless the owner authorizes release

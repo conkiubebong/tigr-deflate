@@ -1,0 +1,41 @@
+"""Encode owned byte fixtures and check the public raw-stream contract."""
+
+import fs
+import sys
+from deflate import inflate_bytes
+from deflate_encoder import deflate_bytes
+
+
+def _reject(input: list[int]) -> None:
+    failed: bool = False
+    try:
+        deflate_bytes(input)
+    except ValueError:
+        failed = True
+    assert failed
+
+
+def _check(prefix: str, name: str) -> None:
+    raw: list[int] = fs.read_bytes(prefix + "/" + name + ".raw")
+    encoded: list[int] = deflate_bytes(raw)
+    assert len(encoded) >= 2
+    if len(raw) <= 4096:
+        assert inflate_bytes(encoded, 0, len(raw)).out == raw
+    fs.write_bytes(name + ".deflate", encoded)
+
+
+def main(root: str) -> None:
+    names: list[str] = fs.read_text(root + "/cases.txt").replace("\r\n", "\n").split("\n")
+    count: int = 0
+    for name in names:
+        if name != "":
+            print("encode", name)
+            _check(root, name)
+            count += 1
+    assert count == 22
+    _reject([-1])
+    _reject([255, 256, 0])
+    print("PASS 22 encoded streams and 2 byte-range rejections")
+
+
+main(sys.argv[len(sys.argv) - 1])

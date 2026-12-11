@@ -2,15 +2,16 @@
 
 ## Capabilities
 
-Install `tigr-deflate` with `daomai install tigr-deflate`. Public import `deflate` is implemented in `deflate.tg`, which imports `hexcodec` from `tigr-bytesutil`. [README examples](README.md#import)
+Install `tigr-deflate` with `daomai install tigr-deflate`. Public import `deflate` is implemented in `deflate.tg`, which imports `hexcodec` from `tigr-bytesutil`. Source-preview import `deflate_encoder` is implemented by `deflate_encoder.tg` and uses the RFC length/distance tables in `deflate.tg`. [README examples](README.md#import)
 
 | Capability | API | Verified targets |
 | --- | --- | --- |
+| Encode raw byte streams with fixed or stored blocks | `deflate_encoder.deflate_bytes` | Windows x64, glibc Linux x64 |
 | Decode raw hexadecimal DEFLATE | `inflate` | Windows x64, glibc Linux x64 |
 | Decode one bounded raw byte stream and return the consumed boundary | `inflate_bytes`, `State.out`, `State.pos` | Windows x64, glibc Linux x64 |
 | Reuse a source across independent streams | `inflate_source`, `inflate_at` | Windows x64, glibc Linux x64 |
 
-The generated function list below predates the new binary APIs.
+The generated function list below predates the binary APIs and encoder.
 
 - Distribution/import identifiers: `deflate`
 
