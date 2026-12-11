@@ -121,6 +121,7 @@ class State:
     out: list[int]
     error: int
     max_output: int
+    max_distance: int
 
     def __init__(self):
         # Tigr's __init__ only accepts 'self.<field> = <parameter-or-
@@ -134,6 +135,7 @@ class State:
         self.out = []
         self.error = 0
         self.max_output = 9223372036854775807
+        self.max_distance = 32768
 
     def setup(self, hexdata: str):
         idx: int = 0
@@ -340,7 +342,7 @@ def block_decode_loop(state: State, lit_count: list[int], lit_symbol: list[int],
                 state.error = 1
                 break
             dist: int = DIST_BASE[dsym] + read_bits(state, DIST_EXTRA[dsym])
-            if state.error != 0 or dist > len(state.out):
+            if state.error != 0 or dist > len(state.out) or dist > state.max_distance:
                 state.error = 1
                 break
             if length > state.max_output - len(state.out):
@@ -540,14 +542,25 @@ def inflate_at(state: State, start: int, max_output: int) -> None:
 
     Raise ValueError for malformed input, an invalid offset or a limit breach.
     """
-    if start < 0 or start >= len(state.data) or max_output < 0:
-        raise ValueError("tigr-deflate: invalid input offset or output limit")
+    inflate_at_window(state, start, max_output, 32768)
+
+
+def inflate_at_window(state: State, start: int, max_output: int, max_distance: int) -> None:
+    """Decode one stream with explicit output and backward-distance limits.
+
+    A wrapper can supply its advertised window size in bytes (1 to 32768).
+    Success replaces out and sets pos to the first unused byte. Invalid limits
+    or a stream exceeding either bound raise ValueError.
+    """
+    if start < 0 or start >= len(state.data) or max_output < 0 or max_distance < 1 or max_distance > 32768:
+        raise ValueError("tigr-deflate: invalid input offset or decode limits")
     state.pos = start
     state.bitbuf = 0
     state.bitcnt = 0
     state.out = []
     state.error = 0
     state.max_output = max_output
+    state.max_distance = max_distance
     _inflate_state(state)
 
 

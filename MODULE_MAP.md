@@ -9,6 +9,7 @@ Install `tigr-deflate` with `daomai install tigr-deflate`. Public import `deflat
 | Encode raw byte streams with fixed or stored blocks | `deflate_encoder.deflate_bytes` | Windows x64, glibc Linux x64 |
 | Decode raw hexadecimal DEFLATE | `inflate` | Windows x64, glibc Linux x64 |
 | Decode one bounded raw byte stream and return the consumed boundary | `inflate_bytes`, `State.out`, `State.pos` | Windows x64, glibc Linux x64 |
+| Enforce a wrapper-specific backward-distance limit | `inflate_at_window` | Windows x64, glibc Linux x64 |
 | Reuse a source across independent streams | `inflate_source`, `inflate_at` | Windows x64, glibc Linux x64 |
 
 The generated function list below predates the binary APIs and encoder.

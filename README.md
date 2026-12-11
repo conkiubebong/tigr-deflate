@@ -7,6 +7,7 @@ Decode and compress raw DEFLATE streams.
 - Compress binary buffers with fixed Huffman codes and back-references up to 32 KiB away. Use stored blocks when they are smaller.
 - Decode stored, fixed-Huffman and dynamic-Huffman raw DEFLATE streams.
 - Start at a specified byte offset, enforce an output cap during decoding, and obtain the next byte position.
+- Enforce a wrapper's advertised backward-distance limit while reusing an input buffer.
 - Reuse one input buffer to decode independently wrapped DEFLATE streams, including gzip members.
 
 Distribution `tigr-deflate` exposes import `deflate` and uses `hexcodec` from `tigr-bytesutil` for its legacy hexadecimal API. Interpreter and native builds are verified on Windows x64 and glibc Linux x64. The binary APIs and the `deflate_encoder` import are source previews.
@@ -47,7 +48,7 @@ expected: list[int] = [65, 66]
 assert result.pos == 8 and result.out == expected
 ```
 
-Use `inflate_source(data)` to own a reusable copy of an input buffer. Call `inflate_at(state, start, max_output)` for each stream. On success `state.pos` is the first byte following the DEFLATE stream and `state.out` holds that stream's decoded bytes. A negative cap, an invalid starting offset, a decoder error, or output beyond the cap raises `ValueError`.
+Use `inflate_source(data)` to own a reusable copy of an input buffer. Call `inflate_at(state, start, max_output)` for each stream. On success `state.pos` is the first byte following the DEFLATE stream and `state.out` holds that stream's decoded bytes. A negative cap, an invalid starting offset, a decoder error, or output beyond the cap raises `ValueError`. Use `inflate_at_window(state, start, max_output, max_distance)` when a wrapper advertises a smaller LZ77 window. The default bound used by `inflate_at` is 32,768 bytes.
 
 ## Compress raw bytes
 

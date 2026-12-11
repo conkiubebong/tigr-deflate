@@ -5,7 +5,8 @@
 #   $env:TIGR_PATH = "<new-repos>\tigr-bytesutil"
 #   tigr run test_deflate.tg
 
-from deflate import inflate
+from deflate import State, inflate, inflate_at, inflate_at_window, inflate_source
+from hexcodec import hex_to_bytes
 
 # =======================================================================
 # Self-test / verification section.
@@ -106,3 +107,22 @@ def expect_raise(name: str, hexdata: str):
 expect_no_raise("E1 (genuinely empty valid stream)", EMPTY_VALID_HEX, "")
 expect_raise("E2 (truncated stored block)", TRUNCATED_HEX)
 expect_raise("E3 (invalid block type 3)", BAD_BTYPE_HEX)
+
+
+def expect_default_window_after_rejection() -> None:
+    data: list[int] = hex_to_bytes(T1_HEX)
+    state: State = inflate_source(data)
+    try:
+        inflate_at_window(state, 0, len(T1_EXPECTED), 1)
+        assert False
+    except ValueError:
+        pass
+    inflate_at(state, 0, len(T1_EXPECTED))
+    assert state.max_distance == 32768 and state.pos == len(data)
+    assert len(state.out) == len(T1_EXPECTED)
+    for index in range(len(state.out)):
+        assert state.out[index] == ord(T1_EXPECTED[index])
+    print("E4 (restore default window after rejection): PASS")
+
+
+expect_default_window_after_rejection()
