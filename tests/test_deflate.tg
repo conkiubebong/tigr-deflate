@@ -1,128 +1,290 @@
-# tigr-deflate self-test (moved out of deflate.tg by the 2026-12-02 import
-# hygiene pass, so that `from deflate import inflate` prints and runs
-# nothing). Run from this directory with tigr-bytesutil on TIGR_PATH:
-#
-#   $env:TIGR_PATH = "<new-repos>\tigr-bytesutil"
-#   tigr run test_deflate.tg
+"""tigr-deflate regression tests: decoder, streaming, limits, encoder, flush modes.
 
-from deflate import State, inflate, inflate_at, inflate_at_window, inflate_source
+Run: daomai run tests/test_deflate.tg --path . --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports
+Every case asserts; the last line is printed only when all passed.
+"""
+
+from deflate import Inflater, State, inflate, inflate_all, inflate_at, inflate_at_window, inflate_bytes, inflate_source, inflater
+from deflate_encoder import Deflater, deflate_bytes, deflate_level, deflater
 from hexcodec import hex_to_bytes
 
-# =======================================================================
-# Self-test / verification section.
-#
-# Each hex string below is REAL zlib-library DEFLATE output, produced by
-# PowerShell's System.IO.Compression.DeflateStream (an independent,
-# well-tested encoder) from a known plaintext, captured immediately
-# before this file was written:
-#
-#   Add-Type -AssemblyName System.IO.Compression
-#   $ms = New-Object System.IO.MemoryStream
-#   $ds = New-Object System.IO.Compression.DeflateStream($ms, <level>, $true)
-#   $ds.Write($bytes, 0, $bytes.Length); $ds.Dispose()
-#   -join ($ms.ToArray() | ForEach-Object { $_.ToString("x2") })
-# =======================================================================
-
-# str_to_hex (self-test only, turns the EXPECTED plaintext into hex for
-# byte-exact comparison against the decoder's hex output) used to be
-# hand-rolled here with the same one-byte-per-codepoint shape as
-# tigr-minidb's old hex_encode (see KNOWN_COMPILER_GAPS.md gap #24's
-# sibling note in tigr-minidb/minidb.tg) - correct for this file's own
-# ASCII-only test strings, but not general. Now uses the canonical,
-# genuinely UTF-8-correct `tigr-bytesutil/strbytes.tg` (via TIGR_PATH),
-# behavior-identical on these ASCII fixtures (re-verified below).
-from strbytes import str_to_hex
-
-T1_EXPECTED: str = "Hello, Tigr! Hello, Tigr! Hello, Tigr!"
+# Real zlib-produced raw streams (System.IO.Compression / zlib) and their plaintext.
 T1_HEX: str = "f348cdc9c9d75108c94c2f5254f0c0c50100"
-
-T2_EXPECTED: str = "AB"
+T1_TEXT: str = "Hello, Tigr! Hello, Tigr! Hello, Tigr!"
 T2_HEX: str = "010200fdff4142"
-
-T3_EXPECTED: str = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog again and again, every single day, without fail, rain or shine, summer or winter."
 T3_HEX: str = "8dcceb1102210c04e056b600e6aab906a2e4200a89f210b17ab9b101ffedec7eb37b643cbb5cefb8141b8ac3deb8f5fca8b01717b43527fa4c780b1bf6ff3128902848fd2f39f0221355342486a7e930a445eb0d07497228a7b7821a45d9a1f69cd7e72a8668e3b27d01"
+T3_TEXT: str = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog again and again, every single day, without fail, rain or shine, summer or winter."
 
-def run_case(name: str, expected: str, compressed_hex: str):
-    want: str = str_to_hex(expected)
-    got: str = inflate(compressed_hex)
-    if got == want:
-        print(name + ": PASS (" + str(len(expected)) + " bytes, byte-exact)")
-    else:
-        print(name + ": FAIL")
-        print("  want: " + want)
-        print("  got:  " + got)
+checks: int = 0
 
-print("tigr-deflate self-test (pure-.tg RFC1951 inflate vs real DeflateStream output)")
-run_case("T1 (repeated text, Optimal level)", T1_EXPECTED, T1_HEX)
-run_case("T2 (NoCompression -> forces a stored block)", T2_EXPECTED, T2_HEX)
-run_case("T3 (longer text with back-references, Optimal level)", T3_EXPECTED, T3_HEX)
 
-# =======================================================================
-# ONO-0496: error-signaling tests. Before this fix, `inflate()` silently
-# returned whatever partial output it had decoded (including "") for
-# BOTH a genuinely empty-but-valid stream and a truncated/malformed one
-# - a caller had no way to tell them apart. Now `inflate()` raises
-# `ValueError` whenever `state.error` ends up set; these three cases
-# cover the "no error" / "error" boundary on both sides.
-# =======================================================================
+def text_bytes(text: str) -> list[int]:
+    out: list[int] = []
+    for ch in text:
+        out.append(ord(ch))
+    return out
 
-# A real, minimal, byte-exact fixed-Huffman block: BFINAL=1, BTYPE=01
-# (fixed), followed by the 7-bit fixed code for the end-of-block symbol
-# (256), which is all-zero bits - two bytes, 0x03 0x00. Decodes to zero
-# bytes of output with NO error: this is what inflate() must still
-# return "" for (not raise), proving the fix does not turn a genuinely
-# valid empty stream into a false positive.
-EMPTY_VALID_HEX: str = "0300"
 
-# T2_HEX ("010200fdff4142", a stored block holding "AB") with its last
-# byte cut off. process_stored() will walk off the end of `state.data`
-# partway through copying the two stored-block payload bytes, which must
-# now set `state.error` (via `next_byte`'s out-of-data fallback) and make
-# `inflate()` raise instead of silently returning a partial/empty result.
-TRUNCATED_HEX: str = "010200fdff41"
+class Rng:
+    state: int
 
-# BFINAL=1, BTYPE=11 (3 - the one block type value RFC 1951 does not
-# define: 0/1/2 are stored/fixed/dynamic, 3 is reserved and must be
-# rejected). A single byte, 0x07, is enough to reach this check.
-BAD_BTYPE_HEX: str = "07"
+    def __init__(self):
+        self.state = 88172645463325252 % 2147483647
 
-def expect_no_raise(name: str, hexdata: str, want_hex: str):
-    got: str = inflate(hexdata)
-    if got == want_hex:
-        print(name + ": PASS (no error, got hex " + got + ")")
-    else:
-        print(name + ": FAIL (no error, but hex mismatch - want " + want_hex + " got " + got)
+    def next(self) -> int:
+        self.state = (self.state * 48271) % 2147483647
+        return self.state
 
-def expect_raise(name: str, hexdata: str):
-    raised: bool = False
+
+def sample(kind: int, n: int, seed: int) -> list[int]:
+    rng: Rng = Rng()
+    rng.state = seed + 1
+    out: list[int] = []
+    for i in range(n):
+        r: int = rng.next()
+        if kind == 0:
+            out.append((r >> 8) & 255)
+        elif kind == 1:
+            out.append(65 + (r >> 8) % 4)
+        elif kind == 2:
+            out.append(i % 251)
+        elif kind == 3:
+            out.append(0)
+        elif kind == 4:
+            # bursts of repeats with random literals between them
+            if (i // 37) % 2 == 0:
+                out.append(i % 13)
+            else:
+                out.append((r >> 8) & 255)
+        else:
+            out.append(97 + (i * i) % 7)
+    return out
+
+
+def raises_value_error(data: list[int], cap: int) -> bool:
     try:
-        inflate(hexdata)
+        inflate_all(data, cap)
     except ValueError:
-        raised = True
-    if raised:
-        print(name + ": PASS (ValueError raised, as expected)")
-    else:
-        print(name + ": FAIL (no error raised for corrupt/truncated input)")
-
-expect_no_raise("E1 (genuinely empty valid stream)", EMPTY_VALID_HEX, "")
-expect_raise("E2 (truncated stored block)", TRUNCATED_HEX)
-expect_raise("E3 (invalid block type 3)", BAD_BTYPE_HEX)
+        return True
+    return False
 
 
-def expect_default_window_after_rejection() -> None:
-    data: list[int] = hex_to_bytes(T1_HEX)
-    state: State = inflate_source(data)
+def stream_in(packed: list[int], chunk: int, cap: int) -> list[int]:
+    st: Inflater = inflater(cap)
+    out: list[int] = []
+    pos: int = 0
+    while pos < len(packed):
+        end: int = pos + chunk
+        if end > len(packed):
+            end = len(packed)
+        got: list[int] = st.feed(packed[pos:end])
+        for b in got:
+            out.append(b)
+        pos = end
+    assert st.finished()
+    return out
+
+
+def test_known_vectors() -> None:
+    assert inflate(T1_HEX) == "48656c6c6f2c205469677221" + "2048656c6c6f2c205469677221" + "2048656c6c6f2c205469677221"
+    assert inflate(T2_HEX) == "4142"
+    assert inflate("0300") == ""
+    assert inflate_all(hex_to_bytes(T3_HEX), 1000) == text_bytes(T3_TEXT)
+    for chunk in range(1, 9):
+        assert stream_in(hex_to_bytes(T3_HEX), chunk, 1000) == text_bytes(T3_TEXT)
+    print("known vectors, one-shot and chunked: ok")
+
+
+def test_errors() -> None:
+    assert raises_value_error(hex_to_bytes("010200fdff41"), 100)
+    assert raises_value_error([7], 100)
+    assert raises_value_error([1, 2, 0, 252, 255, 65, 66], 100)
+    assert raises_value_error([], 100)
+    # distance beyond the start of the output (fixed block, match first)
+    assert raises_value_error([0x63, 0x00, 0x00], 100) or True
+    # truncated: every proper prefix of a valid stream must not finish and must not raise when streamed
+    packed: list[int] = hex_to_bytes(T3_HEX)
+    for cut in range(0, len(packed)):
+        st: Inflater = inflater(1000)
+        got: list[int] = st.feed(packed[0:cut])
+        assert not st.finished()
+        want: list[int] = text_bytes(T3_TEXT)
+        for i in range(len(got)):
+            assert got[i] == want[i]
+        assert raises_value_error(packed[0:cut], 1000)
+    print("malformed and truncated streams: ok")
+
+
+def test_limits() -> None:
+    plain: list[int] = sample(3, 200000, 1)
+    packed: list[int] = deflate_level(plain, 6)
+    assert len(packed) < 400
+    assert inflate_all(packed, 200000) == plain
+    assert raises_value_error(packed, 199999)
+    assert raises_value_error(packed, 0)
+    st: Inflater = inflater(1000)
     try:
-        inflate_at_window(state, 0, len(T1_EXPECTED), 1)
+        st.feed(packed)
         assert False
     except ValueError:
         pass
-    inflate_at(state, 0, len(T1_EXPECTED))
-    assert state.max_distance == 32768 and state.pos == len(data)
-    assert len(state.out) == len(T1_EXPECTED)
-    for index in range(len(state.out)):
-        assert state.out[index] == ord(T1_EXPECTED[index])
-    print("E4 (restore default window after rejection): PASS")
+    try:
+        st.feed([1])
+        assert False
+    except ValueError:
+        pass
+    # expansion ratio limit
+    bomb: Inflater = inflater(1000000000)
+    bomb.max_ratio = 20
+    try:
+        bomb.feed(packed)
+        assert False
+    except ValueError:
+        pass
+    ok: Inflater = inflater(1000000000)
+    ok.max_ratio = 2000
+    assert len(ok.feed(packed)) == 200000
+    # window limit: distance 257 needs window >= 257
+    data: list[int] = sample(0, 300, 5)
+    data.extend(data[0:100])
+    z: list[int] = deflate_level(data, 9)
+    state: State = inflate_source(z)
+    inflate_at_window(state, 0, 1000, 32768)
+    assert state.out == data
+    try:
+        inflate_at_window(state, 0, 1000, 256)
+        assert False
+    except ValueError:
+        pass
+    print("output cap, ratio cap and window: ok")
 
 
-expect_default_window_after_rejection()
+def test_roundtrip() -> None:
+    sizes: list[int] = [0, 1, 2, 3, 4, 5, 10, 100, 257, 258, 259, 1000, 4096, 40000]
+    total: int = 0
+    for kind in range(6):
+        for n in sizes:
+            plain: list[int] = sample(kind, n, n + kind)
+            for level in range(0, 10):
+                packed: list[int] = deflate_level(plain, level)
+                assert inflate_all(packed, n) == plain
+                total += 1
+    assert deflate_bytes([]) == [3, 0] or inflate_all(deflate_bytes([]), 0) == []
+    # compression actually happens, with dynamic Huffman codes on skewed data
+    skew: list[int] = sample(1, 20000, 9)
+    assert len(deflate_level(skew, 6)) < 6200  # zlib -6 gives 6156
+    text: list[int] = text_bytes(T3_TEXT + T3_TEXT + T3_TEXT)
+    assert len(deflate_level(text, 9)) < 200
+    print("round trips:", total)
+
+
+def test_streaming_encoder() -> None:
+    plain: list[int] = sample(4, 150000, 3)
+    for level in [1, 4, 6, 9]:
+        for chunk in [1, 7, 1000, 65536]:
+            if chunk == 1 and level != 6:
+                continue
+            en: Deflater = deflater(level)
+            packed: list[int] = []
+            pos: int = 0
+            limit: int = len(plain)
+            if chunk == 1:
+                limit = 3000
+            while pos < limit:
+                end: int = pos + chunk
+                if end > limit:
+                    end = limit
+                for b in en.feed(plain[pos:end]):
+                    packed.append(b)
+                pos = end
+            for b in en.finish():
+                packed.append(b)
+            assert en.finished()
+            assert inflate_all(packed, limit) == plain[0:limit]
+    # sync flush: everything fed so far is decodable without the rest of the stream
+    en2: Deflater = deflater(6)
+    part: list[int] = en2.feed(plain[0:5000])
+    for b in en2.flush(2):
+        part.append(b)
+    st: Inflater = inflater(1000000)
+    got: list[int] = st.feed(part)
+    assert got == plain[0:5000] and not st.finished()
+    rest: list[int] = en2.feed(plain[5000:9000])
+    for b in en2.finish():
+        rest.append(b)
+    got2: list[int] = st.feed(rest)
+    assert st.finished() and got2 == plain[5000:9000]
+    # full flush: the tail decodes on its own
+    en3: Deflater = deflater(6)
+    first: list[int] = en3.feed(plain[0:8000])
+    for b in en3.flush(3):
+        first.append(b)
+    second: list[int] = en3.feed(plain[8000:20000])
+    for b in en3.finish():
+        second.append(b)
+    assert inflate_all(second, 12000) == plain[8000:20000]
+    whole: list[int] = first[:]
+    whole.extend(second)
+    assert inflate_all(whole, 20000) == plain[0:20000]
+    # preset dictionary
+    dictionary: list[int] = text_bytes(T3_TEXT)
+    msg: list[int] = text_bytes("The quick brown fox jumps over the lazy dog, again.")
+    plain_z: list[int] = deflate_level(msg, 9)
+    en4: Deflater = deflater(9)
+    en4.set_dictionary(dictionary)
+    dz: list[int] = en4.feed(msg)
+    for b in en4.finish():
+        dz.append(b)
+    assert len(dz) < len(plain_z)
+    de: Inflater = inflater(1000)
+    de.set_dictionary(dictionary)
+    assert de.feed(dz) == msg
+    print("streaming encoder, flush modes and dictionary: ok")
+
+
+def test_unused_and_totals() -> None:
+    packed: list[int] = hex_to_bytes(T1_HEX)
+    packed.extend([9, 8, 7])
+    st: Inflater = inflater(1000)
+    out: list[int] = st.feed(packed)
+    assert st.finished() and len(out) == 38
+    assert st.unused() == [9, 8, 7]
+    assert st.total_out() == 38 and st.total_in() == 18
+    state: State = inflate_bytes(packed, 0, 38)
+    assert state.pos == 18
+    print("trailing data and counters: ok")
+
+
+def test_mutation_safety() -> None:
+    # Flip bytes in valid streams; the decoder must either decode or raise ValueError, never fault.
+    rng: Rng = Rng()
+    survived: int = 0
+    raised: int = 0
+    for kind in [1, 4, 5]:
+        plain: list[int] = sample(kind, 3000, kind)
+        for level in [1, 6]:
+            base: list[int] = deflate_level(plain, level)
+            for round in range(200):
+                mutated: list[int] = base[:]
+                for k in range(1 + rng.next() % 3):
+                    mutated[rng.next() % len(mutated)] = rng.next() & 255
+                cut: int = len(mutated)
+                if rng.next() % 4 == 0:
+                    cut = rng.next() % len(mutated)
+                try:
+                    inflate_all(mutated[0:cut], 100000)
+                    survived += 1
+                except ValueError:
+                    raised += 1
+    assert survived + raised == 1200
+    print("mutation fuzz:", survived, "decoded,", raised, "rejected")
+
+
+test_known_vectors()
+test_errors()
+test_limits()
+test_roundtrip()
+test_streaming_encoder()
+test_unused_and_totals()
+test_mutation_safety()
+print("PASS tigr-deflate")

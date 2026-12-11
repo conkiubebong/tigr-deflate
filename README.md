@@ -1,126 +1,111 @@
-# tigr-deflate
+﻿# tigr-deflate
 
-Decode and compress raw DEFLATE streams.
+DEFLATE (RFC 1951) for Tigr: a streaming decoder with decompression-bomb limits and an encoder with zlib's levels 0-9 (hash chains, lazy matching, dynamic Huffman blocks). The output is within 0.01 percent of zlib's size at every level and every stream is accepted by zlib and Go.
 
 ## Capabilities
 
-- Compress binary buffers with fixed Huffman codes and back-references up to 32 KiB away. Use stored blocks when they are smaller.
-- Decode stored, fixed-Huffman and dynamic-Huffman raw DEFLATE streams.
-- Start at a specified byte offset, enforce an output cap during decoding, and obtain the next byte position.
-- Enforce a wrapper's advertised backward-distance limit while reusing an input buffer.
-- Reuse one input buffer to decode independently wrapped DEFLATE streams, including gzip members.
+- `Inflater`: sans-IO streaming decoder. Feed chunks of any size, get the output each chunk completes. Hard caps on total output (`max_output`), on the backward distance (a wrapper's advertised window) and optionally on the expansion ratio (`max_ratio`). A symbol cut by the end of a chunk is rolled back and decoded again with the next chunk.
+- `Deflater`: sans-IO streaming encoder, levels 0 (stored) to 9, `-1` for 6. `feed`, `flush(2)` sync flush, `flush(3)` full flush (the rest of the stream decodes on its own), `finish`. Preset dictionary support on both sides.
+- One-shot helpers: `inflate_all`, `deflate_level`, `deflate_bytes` (level 6).
+- Position-aware decoding for container formats (`inflate_bytes`, `inflate_source`, `inflate_at`, `inflate_at_window`): start at an offset and learn where the stream ended.
+- The previous hexadecimal API (`inflate`) and the puff-style low-level helpers stay available.
 
-Distribution `tigr-deflate` exposes import `deflate` and uses `hexcodec` from `tigr-bytesutil` for its legacy hexadecimal API. Interpreter and native builds are verified on Windows x64 and glibc Linux x64. The binary APIs and the `deflate_encoder` import are source previews.
+Distribution `tigr-deflate` exposes the imports `deflate` (decoder) and `deflate_encoder` (encoder). It uses `hexcodec` from `tigr-bytesutil` for the legacy hexadecimal API only. gzip and zlib framing, with CRC-32 and Adler-32 checks, is in [tigr-compression](https://github.com/conkiubebong/tigr-compression).
 
 ## Install
-
-Run from the consumer project's directory.
 
 ```sh
 daomai install tigr-bytesutil-0.1.5
 daomai install tigr-deflate
 ```
 
-You can also pass the ZIP URL from the [latest release](https://github.com/conkiubebong/tigr-deflate/releases/latest) to `daomai install`.
-
-## Import
-
-Save as `app.tg` and run `daomai run app.tg` after installation.
+## Decode
 
 ```tigr
-from deflate import inflate
+from deflate import inflate_all, inflater
 
-assert inflate("010200fdff4142") == "4142"
-assert inflate("0300") == ""
-print("DEFLATE checks passed")
+packed: list[int] = [243, 72, 205, 201, 201, 215, 81, 8, 201, 76, 47, 82, 84, 240, 192, 197, 1, 0]
+plain: list[int] = inflate_all(packed, 1000)      # raises ValueError beyond 1000 bytes or on corrupt input
+assert len(plain) == 38
+
+# streaming: any chunking gives the same bytes
+decoder = inflater(1000000)
+out: list[int] = []
+for b in packed:
+    out.extend(decoder.feed([b]))
+assert decoder.finished() and out == plain
+assert decoder.unused() == []        # bytes after the end of the stream, e.g. a gzip trailer
 ```
 
-The distribution exposes `deflate.tg` as `deflate`. It imports hex utilities from `tigr-bytesutil`.
+`Inflater` fields and methods: `feed(chunk) -> list[int]`, `finished()`, `unused()`, `total_in()`, `total_out()`, `set_dictionary(bytes)`, and the settable limits `max_distance` (1 to 32768) and `max_ratio` (output bytes per consumed input byte plus 4 KiB, 0 = off). `feed` raises `ValueError` for a corrupt stream or when a limit is exceeded, and keeps raising afterwards.
 
-## Decode a bounded byte prefix
+## Encode
 
 ```tigr
-from deflate import inflate_bytes
+from deflate import inflate_all
+from deflate_encoder import deflater, deflate_level, deflate_bytes, FLUSH_SYNC
 
-data: list[int] = [99, 1, 2, 0, 253, 255, 65, 66, 77]
-result = inflate_bytes(data, 1, 2)
-expected: list[int] = [65, 66]
-assert result.pos == 8 and result.out == expected
+data: list[int] = [84, 105, 103, 114] * 100
+assert inflate_all(deflate_level(data, 9), 400) == data
+assert inflate_all(deflate_bytes(data), 400) == data      # level 6
+
+enc = deflater(6)
+part: list[int] = enc.feed(data)           # may be empty until a block fills
+part.extend(enc.flush(FLUSH_SYNC))          # everything fed so far is now decodable
+part.extend(enc.feed(data))
+part.extend(enc.finish())
+assert inflate_all(part, 800) == data + data
 ```
 
-Use `inflate_source(data)` to own a reusable copy of an input buffer. Call `inflate_at(state, start, max_output)` for each stream. On success `state.pos` is the first byte following the DEFLATE stream and `state.out` holds that stream's decoded bytes. A negative cap, an invalid starting offset, a decoder error, or output beyond the cap raises `ValueError`. Use `inflate_at_window(state, start, max_output, max_distance)` when a wrapper advertises a smaller LZ77 window. The default bound used by `inflate_at` is 32,768 bytes.
+Levels follow zlib's configuration table (good length, max lazy, nice length, max chain): levels 1 to 3 match greedily, 4 to 9 match lazily. Every block is written in whichever of stored, fixed Huffman or dynamic Huffman is smallest.
 
-## Compress raw bytes
+## Design
 
-For a source checkout, include `deflate_encoder.tg` and `deflate.tg` on the import path together with their dependencies.
+- **Sans-IO.** The decoder and encoder own all state and do no I/O, so the same code serves files, sockets and test harnesses. A network reader calls `feed` per read and forwards the returned bytes.
+- **Resumable without a coroutine.** Tigr has no generators, so the decoder snapshots its position at every symbol and block header and restores it when the input ends in the middle. Whole bytes left in the bit buffer are given back to the caller's buffer at the end of each call, which makes `unused()` exact and lets a gzip trailer follow immediately.
+- **Table-driven decoding.** Literal/length codes up to 10 bits and distance codes up to 8 bits resolve in one table lookup; longer codes use a canonical walk. The old bit-at-a-time decoder is gone from the hot path.
+- **Bomb limits are part of the API, not an option.** The cap is a required argument, enforced per symbol and per stored block, so a hostile 1 KiB stream cannot allocate more than the caller allows.
+- **Absolute positions in the encoder.** The match finder keys hash chains by stream offset instead of sliding tables by 32 KiB as zlib does, so streaming needs no rebasing.
+- **Byte data is `list[int]`.** Tigr has no byte-array type yet; each byte takes 8 bytes of memory, which bounds throughput (see below).
 
-```tigr
-from deflate import inflate_bytes
-from deflate_encoder import deflate_bytes
+## Measured
 
-plain: list[int] = [84, 105, 103, 114, 84, 105, 103, 114]
-compressed: list[int] = deflate_bytes(plain)
-assert inflate_bytes(compressed, 0, len(plain)).out == plain
-```
+Native `--release` build, Windows x64, one thread, 8 bytes of memory per data byte. Ratio is compressed size over input size. zlib is 1.4 through `flate2` (C zlib); Go is `compress/flate`. Run `tests/bench.ps1` to reproduce.
 
-`deflate_bytes(data: list[int]) -> list[int]` accepts integer bytes in `0..255` and raises `ValueError` outside that range. It returns a complete raw RFC 1951 stream. For repetitive input it writes fixed Huffman codes with a bounded search for matching substrings. If fixed coding would use more bytes, it writes stored blocks of up to 65,535 bytes. This buffer API leaves dynamic Huffman encoding, streaming and zlib/gzip framing to future work or wrapper modules.
+| input | level | Tigr ratio | zlib ratio | Go ratio | Tigr MB/s (c / d) | zlib MB/s (c / d) | Go MB/s (c / d) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| English text 200 KB | 1 | 0.4086 | 0.4086 | 0.3975 | 16.7 / 25.6 | 46.2 / 142.9 | 51.2 / 72.2 |
+| English text 200 KB | 6 | 0.3646 | 0.3646 | 0.3700 | 3.4 / 24.0 | 11.4 / 180.5 | 21.7 / 82.6 |
+| English text 200 KB | 9 | 0.3645 | 0.3645 | 0.3608 | 3.3 / 26.0 | 8.4 / 153.5 | 7.4 / 86.5 |
+| x86-64 executable 300 KB | 6 | 0.3733 | 0.3733 | 0.3870 | 4.3 / 17.7 | 12.1 / 153.2 | 26.0 / 68.6 |
+| x86-64 executable 300 KB | 9 | 0.3683 | 0.3683 | 0.3727 | 1.4 / 18.9 | 3.7 / 138.6 | 6.6 / 80.1 |
+| CSV 120 KB | 6 | 0.3620 | 0.3620 | 0.3773 | 4.9 / 28.8 | 14.1 / 178.3 | 25.4 / 47.4 |
+| random 100 KB | 6 | 1.0004 | 1.0004 | 1.0001 | 6.7 / 30.1 | 21.5 / 596.7 | 80.1 / 665.1 |
+
+Across the 35-file corpus (empty, one byte, zeros, random, text, runs, DNA, CSV, periodic data with periods from 1 to 32000, copies at distance 32767, 32768, 32769 and 40000) the total compressed size at levels 0 to 9 is within 0.01 percent of zlib's at every level (for example level 6: 887,070 against 887,089 bytes), and 126 of the 350 streams are byte-for-byte identical to zlib's. Tigr compresses at 0.3 to 0.4 times zlib's speed and decompresses at about a seventh of it; the gap in decoding is the memory traffic of `list[int]`, not the algorithm.
 
 ## Test
 
-From this repository, check out any dependency repos beside it and run the release-profile test.
-
 ```sh
-daomai build tests/test_deflate.tg --path . --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports --release -o module-test
-./module-test
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1 -Daomai <path to daomai> [-Differential] [-Rust]
 ```
 
-Generate the encoder inputs with `python tests/deflate_oracle.py INPUT_DIR`. Build `tests/encode_deflate.tg` with the same paths and run it from an empty output directory, passing the absolute `INPUT_DIR`. Then run `python tests/deflate_oracle.py INPUT_DIR --verify OUTPUT_DIR` to check the result with zlib.
+The default run builds and runs `tests/test_deflate.tg` (known zlib streams, every proper prefix of a stream, chunked decoding, limits, 840 round trips over six data shapes and ten levels, sync and full flush, dictionaries, 1,200 byte-mutation fuzz cases that must either decode or raise) and `tests/prefix.tg`. `-Differential` builds the Go reference in `tests/reference/go/zref` and, in both directions, decodes Go's output for 34 corpus files at levels 0 to 9 and has Go decode ours. `-Rust` repeats this against the C zlib library through `flate2` (needs cargo and a C compiler). The last verified run: 840 round trips, 340 reference streams decoded and 340 Tigr streams accepted by each of Go and zlib, none failed. Targets run: windows-x64 natively and linux-x64 (cross-built, run under WSL Debian) for the unit tests.
 
-On Windows use `module-test.exe` for the output and executable. Verified native hosts: windows-x64, linux-x64.
+## Changes in 0.2.0
 
-## Metadata and license
+No exported name was removed and no signature changed. Behavior changes:
 
-[update.json](update.json) records the release ZIP, SHA-256, public imports and dependencies.
+- `deflate_bytes` now writes dynamic Huffman blocks with lazy matching (level 6), so its bytes differ from 0.1.x and are usually much smaller.
+- The decoder is a new engine; error text is unchanged. `State.error` is still set for one-shot calls that raise.
+- `process_stored`, `process_fixed`, `process_dynamic`, `block_decode_loop`, `construct`, `decode_symbol`, `read_bits`, `next_byte`, `State.setup` and the hex helpers are kept for compatibility and are no longer used by the decoder.
 
-[LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT)
+## Origin
 
-## API reference
+The encoder follows the structure and tuning of zlib's `deflate.c` and `trees.c` (zlib 1.4, https://github.com/madler/zlib, license in `LICENSE-UPSTREAM`): the level table, the hash of three bytes, `longest_match` with its chain and nice-length cutoffs, lazy evaluation with the 4096-byte distance penalty for three-byte matches, and the stored, fixed or dynamic block decision. The code is a new implementation in Tigr; the Huffman length limiting follows the standard Kraft-sum repair known from miniz. The decoder was written from RFC 1951; the original puff-style helpers came from the earlier 0.1.x. Go's `compress/flate` and the C zlib are used only as test oracles and are not part of the module.
 
-Use `from deflate import inflate` for whole buffers. `inflate(hexdata: str) -> str` accepts complete lowercase hex representing a raw RFC 1951 stream and returns decoded bytes as lowercase hex. It handles stored, fixed and dynamic blocks. A valid empty stream returns `""`; a detected corrupt or truncated stream raises `ValueError`. The API has no caller-configurable output limit, so use it with input whose expansion you can bound. Zlib and gzip wrappers require separate handling.
+## Public API
 
-The following lower-level symbols are available from `deflate` for callers that manage the decoder state and scratch buffers:
+See [MODULE_MAP.md](MODULE_MAP.md). Every public function and class carries a docstring.
 
-| API | Behavior |
-| --- | --- |
-| `State`, `State.setup(hexdata)` | Hold decoder input, output, bit position and error state. Initialize a state with a hex-encoded input before reading. |
-| `hexval(c)`, `hex_to_byte(s, idx)` | Convert a lowercase hex digit or a pair at character offset `idx` to an integer. |
-| `append_n(out, value, count)` | Append `count` copies of an integer to the supplied list. |
-| `next_byte(state)`, `read_bits(state, need)` | Consume one input byte or `need` bits from the decoder's bit buffer. Exhausted input marks the state as failed. |
-| `construct(lengths, offset, n, count, symbol)` | Build a canonical Huffman table from `n` code lengths starting at `offset`, filling the supplied tables. |
-| `decode_symbol(state, count, symbol)` | Consume the next Huffman symbol using a previously constructed table. |
-| `process_stored(state)` | Align to a byte boundary and append bytes from an uncompressed block. |
-| `process_fixed(state)` | Decode a block using the built-in fixed Huffman codes. |
-| `process_dynamic(state, lengths, cl_count, cl_symbol, lit_count, lit_symbol, dist_count, dist_symbol)` | Build block-specific Huffman tables in the caller's scratch buffers and decode the block. |
-| `block_decode_loop(state, lit_count, lit_symbol, dist_count, dist_symbol)` | Decode literals and copy length/distance matches until the block ends or the state records an error. |
-
-### Low-level signatures
-
-- `def hexval(c: str) -> int:`
-- `def hex_to_byte(s: str, idx: int) -> int:`
-- `def append_n(out: list[int], value: int, count: int):`
-- `def setup(self, hexdata: str):`
-- `def next_byte(state: State) -> int:`
-- `def read_bits(state: State, need: int) -> int:`
-- `def construct(lengths: list[int], offset: int, n: int, count: list[int], symbol: list[int]) -> int:`
-- `def decode_symbol(state: State, count: list[int], symbol: list[int]) -> int:`
-- `def process_stored(state: State):`
-- `def block_decode_loop(state: State, lit_count: list[int], lit_symbol: list[int], dist_count: list[int], dist_symbol: list[int]):`
-- `def process_fixed(state: State):`
-- `def process_dynamic(state: State, lengths: list[int], cl_count: list[int], cl_symbol: list[int], lit_count: list[int], lit_symbol: list[int], dist_count: list[int], dist_symbol: list[int]):`
-- `def inflate(hexdata: str) -> str:`
-
-
-## Module map
-
-See [MODULE_MAP.md](MODULE_MAP.md) for source ownership, public API signatures and import/dependency edges.
-
+[LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT), [LICENSE-UPSTREAM](LICENSE-UPSTREAM)

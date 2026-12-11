@@ -1,6 +1,6 @@
 {
   "name": "tigr-deflate",
-  "description": "Decode DEFLATE streams.",
+  "description": "Streaming DEFLATE decoder with bomb limits and a zlib-level encoder with dynamic Huffman blocks.",
   "latest": "v0.1.5",
   "versions": {
     "v0.1.5": {

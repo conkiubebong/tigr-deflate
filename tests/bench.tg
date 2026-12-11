@@ -1,0 +1,27 @@
+﻿"""Throughput benchmark: bench FILE LEVEL ROUNDS. Prints MB/s and ratio for compress and decompress."""
+
+import fs
+import sys
+import time
+from deflate import inflate_all
+from deflate_encoder import deflate_level
+
+
+def main(args: list[str]) -> None:
+    data: list[int] = fs.read_bytes(args[0])
+    level: int = int(args[1])
+    rounds: int = int(args[2])
+    packed: list[int] = []
+    t0: float = time.monotonic()
+    for i in range(rounds):
+        packed = deflate_level(data, level)
+    t1: float = time.monotonic()
+    for i in range(rounds):
+        back: list[int] = inflate_all(packed, len(data))
+        assert len(back) == len(data)
+    t2: float = time.monotonic()
+    mb: float = float(len(data) * rounds) / 1000000.0
+    print("tigr level", level, "in", len(data), "out", len(packed), "ratio", float(len(packed)) / float(len(data)), "compress_MBps", mb / (t1 - t0), "decompress_MBps", mb / (t2 - t1))
+
+
+main(sys.argv[1:])

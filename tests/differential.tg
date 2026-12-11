@@ -1,0 +1,70 @@
+﻿"""Differential driver for tigr-deflate against Go and Rust zlib.
+
+  decode CORPUS REF     inflate every REF/NAME.Ln.raw made by the reference and compare with CORPUS/NAME.bin
+  encode CORPUS OUT     compress every corpus file at levels 0-9 into OUT/NAME.Ln.raw for the reference to check
+"""
+
+import fs
+import sys
+import time
+from deflate import inflate_all
+from deflate_encoder import deflate_level
+
+
+def names(corpus: str) -> list[str]:
+    result: list[str] = []
+    for line in fs.read_text(corpus + "/manifest.txt").replace("\r\n", "\n").split("\n"):
+        if line != "":
+            result.append(line)
+    return result
+
+
+def decode(corpus: str, ref: str) -> None:
+    passed: int = 0
+    failed: int = 0
+    for name in names(corpus):
+        want: list[int] = fs.read_bytes(corpus + "/" + name + ".bin")
+        for level in range(0, 10):
+            path: str = ref + "/" + name + ".L" + str(level) + ".raw"
+            if not fs.exists(path):
+                continue
+            packed: list[int] = fs.read_bytes(path)
+            ok: bool = False
+            try:
+                got: list[int] = inflate_all(packed, len(want))
+                ok = got == want
+            except ValueError:
+                ok = False
+            if ok:
+                passed += 1
+            else:
+                failed += 1
+                print("FAIL", name, level)
+    print("decode passed", passed, "failed", failed)
+    assert failed == 0
+
+
+def encode(corpus: str, out: str) -> None:
+    count: int = 0
+    for name in names(corpus):
+        data: list[int] = fs.read_bytes(corpus + "/" + name + ".bin")
+        for level in range(0, 10):
+            packed: list[int] = deflate_level(data, level)
+            fs.write_bytes(out + "/" + name + ".L" + str(level) + ".raw", packed)
+            # the Tigr decoder must also accept its own output
+            back: list[int] = inflate_all(packed, len(data))
+            assert back == data
+            count += 1
+    print("encoded", count)
+
+
+def main(args: list[str]) -> None:
+    if args[0] == "decode":
+        decode(args[1], args[2])
+    elif args[0] == "encode":
+        encode(args[1], args[2])
+    else:
+        raise ValueError("unknown mode")
+
+
+main(sys.argv[1:])

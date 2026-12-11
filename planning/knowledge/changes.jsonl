@@ -1,3 +1,0 @@
-{"ticket":"ONO-0530","summary":"Expose bounded byte-prefix DEFLATE and reusable input state. Check stored lengths, invalid distance and dynamic code-length bounds."}
-{"ticket":"ONO-0536","summary":"Add a raw RFC 1951 encoder with bounded LZ77 search, fixed Huffman codes, stored fallback and independent zlib checks."}
-{"ticket":"ONO-0539","summary":"Allow zlib to enforce an advertised backward-distance limit through inflate_at_window, while retaining the default raw DEFLATE window."}
