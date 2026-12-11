@@ -1,0 +1,1 @@
+{"ticket":"ONO-0530","summary":"Expose bounded byte-prefix DEFLATE and reusable input state. Check stored lengths, invalid distance and dynamic code-length bounds."}

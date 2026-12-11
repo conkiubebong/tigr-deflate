@@ -1,6 +1,16 @@
 # Module map
 
-Generated from the current .tg source tree for **tigr-deflate**.
+## Capabilities
+
+Install `tigr-deflate` with `daomai install tigr-deflate`. Public import `deflate` is implemented in `deflate.tg`, which imports `hexcodec` from `tigr-bytesutil`. [README examples](README.md#import)
+
+| Capability | API | Verified targets |
+| --- | --- | --- |
+| Decode raw hexadecimal DEFLATE | `inflate` | Windows x64, glibc Linux x64 |
+| Decode one bounded raw byte stream and return the consumed boundary | `inflate_bytes`, `State.out`, `State.pos` | Windows x64, glibc Linux x64 |
+| Reuse a source across independent streams | `inflate_source`, `inflate_at` | Windows x64, glibc Linux x64 |
+
+The generated function list below predates the new binary APIs.
 
 - Distribution/import identifiers: `deflate`
 

@@ -2,6 +2,14 @@
 
 Decode DEFLATE streams.
 
+## Capabilities
+
+- Decode stored, fixed-Huffman and dynamic-Huffman raw DEFLATE streams.
+- Start at a specified byte offset, enforce an output cap during decoding, and obtain the next byte position.
+- Reuse one input buffer to decode independently wrapped DEFLATE streams, including gzip members.
+
+Distribution `tigr-deflate` exposes import `deflate` and uses `hexcodec` from `tigr-bytesutil` for its legacy hexadecimal API. Interpreter and native builds are verified on Windows x64 and glibc Linux x64. The binary APIs are a source preview.
+
 ## Install
 
 Run from the consumer project's directory.
@@ -26,6 +34,18 @@ print("DEFLATE checks passed")
 ```
 
 The distribution exposes `deflate.tg` as `deflate`. It imports hex utilities from `tigr-bytesutil`.
+
+## Decode a bounded byte prefix
+
+```tigr
+from deflate import inflate_bytes
+
+data: list[int] = [99, 1, 2, 0, 253, 255, 65, 66, 77]
+result = inflate_bytes(data, 1, 2)
+assert result.pos == 8 and result.out == [65, 66]
+```
+
+Use `inflate_source(data)` to own a reusable copy of an input buffer. Call `inflate_at(state, start, max_output)` for each stream. On success `state.pos` is the first byte following the DEFLATE stream and `state.out` holds that stream's decoded bytes. A negative cap, an invalid starting offset, a decoder error, or output beyond the cap raises `ValueError`.
 
 ## Test
 
