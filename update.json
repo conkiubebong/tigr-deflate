@@ -1,12 +1,20 @@
 {
   "name": "tigr-deflate",
   "description": "Streaming DEFLATE decoder with bomb limits and a zlib-level encoder with dynamic Huffman blocks.",
-  "latest": "v0.1.5",
+  "latest": "v0.2.0",
   "versions": {
     "v0.1.5": {
       "url": "https://github.com/conkiubebong/tigr-deflate/releases/download/v0.1.5/tigr-deflate-v0.1.5.zip",
       "sha256": "4365156179c079d4063708f2b31ca9417171bc9a8894118d109ea9c8c7c90199",
       "date": "2026-12-11",
+      "dependencies": {
+        "tigr-bytesutil": "v0.1.5"
+      }
+    },
+    "v0.2.0": {
+      "url": "https://github.com/conkiubebong/tigr-deflate/releases/download/v0.2.0/tigr-deflate-v0.2.0.zip",
+      "sha256": "84ad71603972bb068722d10510826de6dd7b88b8e525393c9497f391e1f8d59c",
+      "date": "2026-12-12",
       "dependencies": {
         "tigr-bytesutil": "v0.1.5"
       }
