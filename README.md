@@ -1,0 +1,86 @@
+# tigr-deflate
+
+Decode DEFLATE streams.
+
+## Install
+
+Run from the consumer project's directory.
+
+```sh
+daomai install tigr-bytesutil-0.1.5
+daomai install tigr-deflate
+```
+
+You can also pass the ZIP URL from the [latest release](https://github.com/conkiubebong/tigr-deflate/releases/latest) to `daomai install`.
+
+## Import
+
+Save as `app.tg` and run `daomai run app.tg` after installation.
+
+```tigr
+from deflate import inflate
+
+assert inflate("010200fdff4142") == "4142"
+assert inflate("0300") == ""
+print("DEFLATE checks passed")
+```
+
+The distribution exposes `deflate.tg` as `deflate`. It imports hex utilities from `tigr-bytesutil`.
+
+## Test
+
+From this repository, check out any dependency repos beside it and run the release-profile test.
+
+```sh
+daomai build tests/test_deflate.tg --path . --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports --release -o module-test
+./module-test
+```
+
+On Windows use `module-test.exe` for the output and executable. Verified native hosts: windows-x64, linux-x64.
+
+## Metadata and license
+
+[update.json](update.json) records the release ZIP, SHA-256, public imports and dependencies.
+
+[LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT)
+
+## API reference
+
+Use `from deflate import inflate` for whole buffers. `inflate(hexdata: str) -> str` accepts complete lowercase hex representing a raw RFC 1951 stream and returns decoded bytes as lowercase hex. It handles stored, fixed and dynamic blocks. A valid empty stream returns `""`; a detected corrupt or truncated stream raises `ValueError`. The API has no caller-configurable output limit, so use it with input whose expansion you can bound. Zlib and gzip wrappers require separate handling.
+
+The following lower-level symbols are available from `deflate` for callers that manage the decoder state and scratch buffers:
+
+| API | Behavior |
+| --- | --- |
+| `State`, `State.setup(hexdata)` | Hold decoder input, output, bit position and error state. Initialize a state with a hex-encoded input before reading. |
+| `hexval(c)`, `hex_to_byte(s, idx)` | Convert a lowercase hex digit or a pair at character offset `idx` to an integer. |
+| `append_n(out, value, count)` | Append `count` copies of an integer to the supplied list. |
+| `next_byte(state)`, `read_bits(state, need)` | Consume one input byte or `need` bits from the decoder's bit buffer. Exhausted input marks the state as failed. |
+| `construct(lengths, offset, n, count, symbol)` | Build a canonical Huffman table from `n` code lengths starting at `offset`, filling the supplied tables. |
+| `decode_symbol(state, count, symbol)` | Consume the next Huffman symbol using a previously constructed table. |
+| `process_stored(state)` | Align to a byte boundary and append bytes from an uncompressed block. |
+| `process_fixed(state)` | Decode a block using the built-in fixed Huffman codes. |
+| `process_dynamic(state, lengths, cl_count, cl_symbol, lit_count, lit_symbol, dist_count, dist_symbol)` | Build block-specific Huffman tables in the caller's scratch buffers and decode the block. |
+| `block_decode_loop(state, lit_count, lit_symbol, dist_count, dist_symbol)` | Decode literals and copy length/distance matches until the block ends or the state records an error. |
+
+### Low-level signatures
+
+- `def hexval(c: str) -> int:`
+- `def hex_to_byte(s: str, idx: int) -> int:`
+- `def append_n(out: list[int], value: int, count: int):`
+- `def setup(self, hexdata: str):`
+- `def next_byte(state: State) -> int:`
+- `def read_bits(state: State, need: int) -> int:`
+- `def construct(lengths: list[int], offset: int, n: int, count: list[int], symbol: list[int]) -> int:`
+- `def decode_symbol(state: State, count: list[int], symbol: list[int]) -> int:`
+- `def process_stored(state: State):`
+- `def block_decode_loop(state: State, lit_count: list[int], lit_symbol: list[int], dist_count: list[int], dist_symbol: list[int]):`
+- `def process_fixed(state: State):`
+- `def process_dynamic(state: State, lengths: list[int], cl_count: list[int], cl_symbol: list[int], lit_count: list[int], lit_symbol: list[int], dist_count: list[int], dist_symbol: list[int]):`
+- `def inflate(hexdata: str) -> str:`
+
+
+## Module map
+
+See [MODULE_MAP.md](MODULE_MAP.md) for source ownership, public API signatures and import/dependency edges.
+

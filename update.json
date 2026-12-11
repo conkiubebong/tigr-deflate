@@ -1,0 +1,22 @@
+{
+  "name": "tigr-deflate",
+  "description": "Decode DEFLATE streams.",
+  "latest": "v0.1.5",
+  "versions": {
+    "v0.1.5": {
+      "url": "https://github.com/conkiubebong/tigr-deflate/releases/download/v0.1.5/tigr-deflate-v0.1.5.zip",
+      "sha256": "4365156179c079d4063708f2b31ca9417171bc9a8894118d109ea9c8c7c90199",
+      "date": "2026-12-11",
+      "dependencies": {
+        "tigr-bytesutil": "v0.1.5"
+      }
+    }
+  },
+  "imports": [
+    "deflate"
+  ],
+  "verified_targets": [
+    "windows-x64",
+    "linux-x64"
+  ]
+}

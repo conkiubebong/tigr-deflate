@@ -1,0 +1,108 @@
+# tigr-deflate self-test (moved out of deflate.tg by the 2026-12-02 import
+# hygiene pass, so that `from deflate import inflate` prints and runs
+# nothing). Run from this directory with tigr-bytesutil on TIGR_PATH:
+#
+#   $env:TIGR_PATH = "<new-repos>\tigr-bytesutil"
+#   tigr run test_deflate.tg
+
+from deflate import inflate
+
+# =======================================================================
+# Self-test / verification section.
+#
+# Each hex string below is REAL zlib-library DEFLATE output, produced by
+# PowerShell's System.IO.Compression.DeflateStream (an independent,
+# well-tested encoder) from a known plaintext, captured immediately
+# before this file was written:
+#
+#   Add-Type -AssemblyName System.IO.Compression
+#   $ms = New-Object System.IO.MemoryStream
+#   $ds = New-Object System.IO.Compression.DeflateStream($ms, <level>, $true)
+#   $ds.Write($bytes, 0, $bytes.Length); $ds.Dispose()
+#   -join ($ms.ToArray() | ForEach-Object { $_.ToString("x2") })
+# =======================================================================
+
+# str_to_hex (self-test only, turns the EXPECTED plaintext into hex for
+# byte-exact comparison against the decoder's hex output) used to be
+# hand-rolled here with the same one-byte-per-codepoint shape as
+# tigr-minidb's old hex_encode (see KNOWN_COMPILER_GAPS.md gap #24's
+# sibling note in tigr-minidb/minidb.tg) - correct for this file's own
+# ASCII-only test strings, but not general. Now uses the canonical,
+# genuinely UTF-8-correct `tigr-bytesutil/strbytes.tg` (via TIGR_PATH),
+# behavior-identical on these ASCII fixtures (re-verified below).
+from strbytes import str_to_hex
+
+T1_EXPECTED: str = "Hello, Tigr! Hello, Tigr! Hello, Tigr!"
+T1_HEX: str = "f348cdc9c9d75108c94c2f5254f0c0c50100"
+
+T2_EXPECTED: str = "AB"
+T2_HEX: str = "010200fdff4142"
+
+T3_EXPECTED: str = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog again and again, every single day, without fail, rain or shine, summer or winter."
+T3_HEX: str = "8dcceb1102210c04e056b600e6aab906a2e4200a89f210b17ab9b101ffedec7eb37b643cbb5cefb8141b8ac3deb8f5fca8b01717b43527fa4c780b1bf6ff3128902848fd2f39f0221355342486a7e930a445eb0d07497228a7b7821a45d9a1f69cd7e72a8668e3b27d01"
+
+def run_case(name: str, expected: str, compressed_hex: str):
+    want: str = str_to_hex(expected)
+    got: str = inflate(compressed_hex)
+    if got == want:
+        print(name + ": PASS (" + str(len(expected)) + " bytes, byte-exact)")
+    else:
+        print(name + ": FAIL")
+        print("  want: " + want)
+        print("  got:  " + got)
+
+print("tigr-deflate self-test (pure-.tg RFC1951 inflate vs real DeflateStream output)")
+run_case("T1 (repeated text, Optimal level)", T1_EXPECTED, T1_HEX)
+run_case("T2 (NoCompression -> forces a stored block)", T2_EXPECTED, T2_HEX)
+run_case("T3 (longer text with back-references, Optimal level)", T3_EXPECTED, T3_HEX)
+
+# =======================================================================
+# ONO-0496: error-signaling tests. Before this fix, `inflate()` silently
+# returned whatever partial output it had decoded (including "") for
+# BOTH a genuinely empty-but-valid stream and a truncated/malformed one
+# - a caller had no way to tell them apart. Now `inflate()` raises
+# `ValueError` whenever `state.error` ends up set; these three cases
+# cover the "no error" / "error" boundary on both sides.
+# =======================================================================
+
+# A real, minimal, byte-exact fixed-Huffman block: BFINAL=1, BTYPE=01
+# (fixed), followed by the 7-bit fixed code for the end-of-block symbol
+# (256), which is all-zero bits - two bytes, 0x03 0x00. Decodes to zero
+# bytes of output with NO error: this is what inflate() must still
+# return "" for (not raise), proving the fix does not turn a genuinely
+# valid empty stream into a false positive.
+EMPTY_VALID_HEX: str = "0300"
+
+# T2_HEX ("010200fdff4142", a stored block holding "AB") with its last
+# byte cut off. process_stored() will walk off the end of `state.data`
+# partway through copying the two stored-block payload bytes, which must
+# now set `state.error` (via `next_byte`'s out-of-data fallback) and make
+# `inflate()` raise instead of silently returning a partial/empty result.
+TRUNCATED_HEX: str = "010200fdff41"
+
+# BFINAL=1, BTYPE=11 (3 - the one block type value RFC 1951 does not
+# define: 0/1/2 are stored/fixed/dynamic, 3 is reserved and must be
+# rejected). A single byte, 0x07, is enough to reach this check.
+BAD_BTYPE_HEX: str = "07"
+
+def expect_no_raise(name: str, hexdata: str, want_hex: str):
+    got: str = inflate(hexdata)
+    if got == want_hex:
+        print(name + ": PASS (no error, got hex " + got + ")")
+    else:
+        print(name + ": FAIL (no error, but hex mismatch - want " + want_hex + " got " + got)
+
+def expect_raise(name: str, hexdata: str):
+    raised: bool = False
+    try:
+        inflate(hexdata)
+    except ValueError:
+        raised = True
+    if raised:
+        print(name + ": PASS (ValueError raised, as expected)")
+    else:
+        print(name + ": FAIL (no error raised for corrupt/truncated input)")
+
+expect_no_raise("E1 (genuinely empty valid stream)", EMPTY_VALID_HEX, "")
+expect_raise("E2 (truncated stored block)", TRUNCATED_HEX)
+expect_raise("E3 (invalid block type 3)", BAD_BTYPE_HEX)
