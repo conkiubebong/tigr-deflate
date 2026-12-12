@@ -514,12 +514,17 @@ def _make_rev8() -> list[int]:
 
 REV8: list[int] = _make_rev8()
 
+def _zeroes(size: int) -> list[int]:
+    values: list[int] = []
+    values.resize(size)
+    return values
+
 # Scratch results of _build_table (copied into an Inflater by its caller).
-_TAB: list[int] = [0] * 1024
-_CNT: list[int] = [0] * 16
-_SYM: list[int] = [0] * 320
-_NEXT: list[int] = [0] * 16
-_LENS: list[int] = [0] * 320
+_TAB: list[int] = _zeroes(1024)
+_CNT: list[int] = _zeroes(16)
+_SYM: list[int] = _zeroes(320)
+_NEXT: list[int] = _zeroes(16)
+_LENS: list[int] = _zeroes(320)
 
 def _build_table(lens: list[int], offset: int, n: int, bits: int, allow_incomplete: int) -> int:
     """Build the lookup table, counts and canonical symbol order for n code lengths.
@@ -559,7 +564,7 @@ def _build_table(lens: list[int], offset: int, n: int, bits: int, allow_incomple
         code = (code + _CNT[l - 1]) << 1 if l > 1 else 0
         _NEXT[l] = code
         l += 1
-    offs: list[int] = [0] * 17
+    offs: list[int] = _zeroes(17)
     l = 1
     while l <= 15:
         offs[l + 1] = offs[l] + _CNT[l]
@@ -660,7 +665,8 @@ class Inflater:
             rc = _inflate_run(self, data, 0)
             self.pend = data[rc:]
         else:
-            joined: list[int] = self.pend + data
+            joined: list[int] = self.pend[:]
+            joined.extend(data)
             rc = _inflate_run(self, joined, 0)
             self.pend = joined[rc:]
         if self.status == 4:
@@ -723,8 +729,8 @@ def inflater(max_output: int) -> Inflater:
         raise ValueError("tigr-deflate: invalid output limit")
     st: Inflater = Inflater()
     st.max_output = max_output
-    st.cl_count = [0] * 16
-    st.cl_symbol = [0] * 19
+    st.cl_count.resize(16)
+    st.cl_symbol.resize(19)
     return st
 
 def _refill(st: Inflater, buf: list[int], end: int) -> None:
@@ -968,7 +974,7 @@ def _inflate_run(st: Inflater, buf: list[int], start: int) -> int:
                     n = 0
             if n > 0:
                 if hn + n > hcap:
-                    hist.extend([0] * (n + 4096))
+                    hist.resize(hcap + n + 4096)
                     hcap = len(hist)
                 j0: int = 0
                 while j0 < n:
@@ -997,7 +1003,7 @@ def _inflate_run(st: Inflater, buf: list[int], start: int) -> int:
                 sbuf = bitbuf
                 scnt = bitcnt
                 if hn + 260 > hcap:
-                    hist.extend([0] * grow)
+                    hist.resize(hcap + grow)
                     hcap = len(hist)
                     if grow < 4194304:
                         grow = grow * 2
