@@ -7,7 +7,7 @@ a stored, a fixed-Huffman and a dynamic-Huffman encoding for every block.
 with a sync or full marker, finish. `deflate_bytes` keeps the one-shot API.
 """
 
-from deflate import DIST_BASE, DIST_EXTRA, LEN_BASE, LEN_EXTRA, REV8, CLC_ORDER
+from deflate import DIST_BASE, DIST_EXTRA, LEN_BASE, LEN_EXTRA, REV8, CLC_ORDER, FIXED_LIT_LENS, FIXED_DIST_LENS, _zeroes
 
 _WSIZE: int = 32768
 _MAX_DIST: int = 32506
@@ -31,7 +31,7 @@ _CFG_CHAIN: list[int] = [0, 4, 8, 32, 16, 32, 128, 256, 1024, 4096]
 
 
 def _build_len_code() -> list[int]:
-    table: list[int] = [0] * 259
+    table: list[int] = _zeroes(259)
     code: int = 0
     for length in range(3, 259):
         while code < 28 and LEN_BASE[code + 1] <= length:
@@ -41,7 +41,7 @@ def _build_len_code() -> list[int]:
 
 
 def _build_dist_code() -> list[int]:
-    table: list[int] = [0] * 512
+    table: list[int] = _zeroes(512)
     for i in range(256):
         code: int = 0
         while code < 29 and DIST_BASE[code + 1] <= i + 1:
@@ -58,21 +58,17 @@ def _build_dist_code() -> list[int]:
 _LEN_CODE: list[int] = _build_len_code()
 _DIST_CODE: list[int] = _build_dist_code()
 
-_FIXED_LIT_LENS: list[int] = [8] * 144 + [9] * 112 + [7] * 24 + [8] * 8
-_FIXED_DIST_LENS: list[int] = [5] * 30
-
-
 def _reverse(code: int, width: int) -> int:
     return ((REV8[code & 255] << 8) | REV8[(code >> 8) & 255]) >> (16 - width)
 
 
 def _assign_codes(lens: list[int], n: int, codes: list[int]) -> None:
     """Canonical codes (RFC 1951 3.2.2), stored bit-reversed for LSB-first output."""
-    count: list[int] = [0] * 17
+    count: list[int] = _zeroes(17)
     for i in range(n):
         count[lens[i]] += 1
     count[0] = 0
-    nxt: list[int] = [0] * 17
+    nxt: list[int] = _zeroes(17)
     code: int = 0
     for bits in range(1, 16):
         code = (code + count[bits - 1]) << 1
@@ -107,8 +103,8 @@ def _gen_lengths(freq: list[int], n: int, maxbits: int, lens: list[int]) -> None
             keys.append(512 + dummy)
     keys.sort()
     m: int = len(keys)
-    w: list[int] = [0] * (2 * m)
-    parent: list[int] = [0] * (2 * m)
+    w: list[int] = _zeroes((2 * m))
+    parent: list[int] = _zeroes((2 * m))
     for i in range(m):
         w[i] = keys[i] >> 9
     li: int = 0
@@ -133,12 +129,12 @@ def _gen_lengths(freq: list[int], n: int, maxbits: int, lens: list[int]) -> None
         parent[a] = nxt
         parent[b] = nxt
         nxt += 1
-    depth: list[int] = [0] * (2 * m)
+    depth: list[int] = _zeroes((2 * m))
     k: int = nxt - 2
     while k >= 0:
         depth[k] = depth[parent[k]] + 1
         k -= 1
-    num: list[int] = [0] * (maxbits + 1)
+    num: list[int] = _zeroes((maxbits + 1))
     for i in range(m):
         d: int = depth[i]
         if d > maxbits:
@@ -358,12 +354,12 @@ def deflater(level: int) -> Deflater:
     en.nice = _CFG_NICE[level]
     en.chain = _CFG_CHAIN[level]
     if level > 0:
-        en.head = [0] * 32768
-        en.prev = [0] * 32768
-    en.sl = [0] * 16384
-    en.sd = [0] * 16384
-    en.lfreq = [0] * 286
-    en.dfreq = [0] * 30
+        en.head.resize(32768)
+        en.prev.resize(32768)
+    en.sl.resize(16384)
+    en.sd.resize(16384)
+    en.lfreq.resize(286)
+    en.dfreq.resize(30)
     en.lfreq[256] = 1
     return en
 
@@ -415,7 +411,9 @@ def _stored_range(en: Deflater, a: int, b: int, last: int) -> None:
         en.out.append((n ^ 65535) & 255)
         en.out.append((n ^ 65535) >> 8)
         if n > 0:
-            en.out.extend(en.buf[pos - en.base:pos - en.base + n])
+            output_start: int = len(en.out)
+            en.out.resize(output_start + n)
+            en.out.copy_from(en.buf, pos - en.base, output_start, n)
         pos += n
         first = 0
 
@@ -512,8 +510,8 @@ def _write_symbols(en: Deflater, lcodes: list[int], llens: list[int], dcodes: li
 def _flush_block(en: Deflater, last: int) -> None:
     """Encode the pending symbols as the cheapest block and start a new one."""
     stored_len: int = en.strstart - en.block_start
-    llens: list[int] = [0] * 288
-    dlens: list[int] = [0] * 30
+    llens: list[int] = _zeroes(288)
+    dlens: list[int] = _zeroes(30)
     _gen_lengths(en.lfreq, 286, 15, llens)
     _gen_lengths(en.dfreq, 30, 15, dlens)
     # trailing zero lengths are not transmitted
@@ -525,14 +523,14 @@ def _flush_block(en: Deflater, last: int) -> None:
         hdist -= 1
     # run-length encode the code lengths
     total: int = hlit + hdist
-    seq: list[int] = [0] * total
+    seq: list[int] = _zeroes(total)
     for i in range(hlit):
         seq[i] = llens[i]
     for i in range(hdist):
         seq[hlit + i] = dlens[i]
     cl_sym: list[int] = []
     cl_ext: list[int] = []
-    clfreq: list[int] = [0] * 19
+    clfreq: list[int] = _zeroes(19)
     i2: int = 0
     while i2 < total:
         cur: int = seq[i2]
@@ -577,7 +575,7 @@ def _flush_block(en: Deflater, last: int) -> None:
                 cl_ext.append(0)
                 clfreq[cur] += 1
                 run -= 1
-    cllens: list[int] = [0] * 19
+    cllens: list[int] = _zeroes(19)
     _gen_lengths(clfreq, 19, 7, cllens)
     hclen: int = 19
     while hclen > 4 and cllens[CLC_ORDER[hclen - 1]] == 0:
@@ -598,7 +596,7 @@ def _flush_block(en: Deflater, last: int) -> None:
         dyn += en.dfreq[i] * dlens[i]
     fixed: int = 3 + extra_bits
     for i in range(286):
-        fixed += en.lfreq[i] * _FIXED_LIT_LENS[i]
+        fixed += en.lfreq[i] * FIXED_LIT_LENS[i]
     for i in range(30):
         fixed += en.dfreq[i] * 5
     best: int = dyn
@@ -611,15 +609,15 @@ def _flush_block(en: Deflater, last: int) -> None:
     elif fixed <= dyn:
         _put(en, last, 1)
         _put(en, 1, 2)
-        fl: list[int] = [0] * 288
-        _assign_codes(_FIXED_LIT_LENS, 288, fl)
-        fd: list[int] = [0] * 30
-        _assign_codes(_FIXED_DIST_LENS, 30, fd)
-        _write_symbols(en, fl, _FIXED_LIT_LENS, fd, _FIXED_DIST_LENS)
+        fl: list[int] = _zeroes(288)
+        _assign_codes(FIXED_LIT_LENS, 288, fl)
+        fd: list[int] = _zeroes(30)
+        _assign_codes(FIXED_DIST_LENS, 30, fd)
+        _write_symbols(en, fl, FIXED_LIT_LENS, fd, FIXED_DIST_LENS)
     else:
-        lcodes: list[int] = [0] * 288
-        dcodes: list[int] = [0] * 30
-        clcodes: list[int] = [0] * 19
+        lcodes: list[int] = _zeroes(288)
+        dcodes: list[int] = _zeroes(30)
+        clcodes: list[int] = _zeroes(19)
         _assign_codes(llens, 286, lcodes)
         _assign_codes(dlens, 30, dcodes)
         _assign_codes(cllens, 19, clcodes)
