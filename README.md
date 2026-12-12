@@ -1,4 +1,4 @@
-﻿# tigr-deflate
+# tigr-deflate
 
 Raw DEFLATE (RFC 1951) inflate and deflate for Tigr. Streaming decoder with output bomb protection, and a zlib-level encoder with dynamic Huffman blocks. Runs on Windows x64 and Linux x64.
 
@@ -34,6 +34,10 @@ Copy an input buffer for decoding streams at multiple offsets. Pass the returned
 
 ### `inflate_at(state: State, start: int, max_output: int) -> None`
 Decode at an absolute offset into an existing state. Raises `ValueError` for malformed input.
+
+### `inflate_into(data: list[int], start: int, end: int, output: bytearray, max_distance: int = 32768) -> int`
+
+Decode within the half-open input range `[start, end)` into a preallocated byte buffer. The decoded size must equal the buffer length. Return the first unused byte index in the original input. An invalid range, malformed stream, invalid window or size mismatch raises `ValueError`. A failed decode can leave partial output in the buffer.
 
 ### `deflate_bytes(data: list[int]) -> list[int]`
 Compress a byte list to raw DEFLATE format at the default compression level (6).

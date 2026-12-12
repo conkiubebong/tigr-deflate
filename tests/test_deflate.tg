@@ -4,7 +4,7 @@ Run: daomai run tests/test_deflate.tg --path . --path ../tigr-bytesutil --path .
 Every case asserts; the last line is printed only when all passed.
 """
 
-from deflate import Inflater, State, inflate, inflate_all, inflate_at, inflate_at_window, inflate_bytes, inflate_source, inflater
+from deflate import Inflater, State, inflate, inflate_all, inflate_at, inflate_at_window, inflate_bytes, inflate_into, inflate_source, inflater
 from deflate_encoder import Deflater, deflate_bytes, deflate_level, deflater
 from hexcodec import hex_to_bytes
 
@@ -168,6 +168,10 @@ def test_roundtrip() -> None:
             for level in range(0, 10):
                 packed: list[int] = deflate_level(plain, level)
                 assert inflate_all(packed, n) == plain
+                into: bytearray = bytearray(n)
+                assert inflate_into(packed, 0, len(packed), into) == len(packed)
+                for at in range(n):
+                    assert int(into[at]) == plain[at]
                 total += 1
     assert deflate_bytes([]) == [3, 0] or inflate_all(deflate_bytes([]), 0) == []
     # compression actually happens, with dynamic Huffman codes on skewed data

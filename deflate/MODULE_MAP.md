@@ -1,4 +1,4 @@
-﻿# Module map
+# Module map
 
 ## Capabilities
 
@@ -7,7 +7,7 @@ Install `tigr-deflate` with `daomai install tigr-deflate`. Import `deflate` (`de
 | Capability | API | Verified targets |
 | --- | --- | --- |
 | Streaming decode with output, window and ratio limits | `Inflater`, `inflater`, `Inflater.feed`, `finished`, `unused`, `total_in`, `total_out`, `set_dictionary` | windows-x64, linux-x64 |
-| One-shot decode | `inflate_all`, `inflate_bytes`, `inflate_source`, `inflate_at`, `inflate_at_window`, `State` | windows-x64, linux-x64 |
+| One-shot decode | `inflate_all`, `inflate_bytes`, `inflate_source`, `inflate_at`, `inflate_at_window`, `inflate_into`, `State` | windows-x64, linux-x64 |
 | Legacy hex decode | `inflate` | windows-x64, linux-x64 |
 | Streaming encode, levels 0-9, flush modes, dictionary | `Deflater`, `deflater`, `Deflater.feed`, `flush`, `finish`, `finished`, `set_dictionary`, `FLUSH_SYNC`, `FLUSH_FULL`, `FLUSH_FINISH` | windows-x64, linux-x64 |
 | One-shot encode | `deflate_level`, `deflate_bytes` | windows-x64, linux-x64 |
